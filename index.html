@@ -802,7 +802,33 @@
     if (trocandoSenha) abrirEditor();
   }
 
+  // ---- Contador de visitantes ----
+  // Cada aparelho ganha um número aleatório (nada pessoal). Conta uma visita a cada 30 minutos no máximo,
+  // para que recarregar a página não aumente o número.
+  function contarVisita() {
+    var K_VIS = "fala-rapida-visitante", id, ult;
+    var dado = json(ler(K_VIS)) || {};
+    id = /^[a-z0-9]{16,40}$/.test(dado.id || "") ? dado.id : "";
+    if (!id) {
+      var v = new Uint8Array(12), abc = "abcdefghijklmnopqrstuvwxyz0123456789";
+      try { crypto.getRandomValues(v); } catch (e) { for (var j = 0; j < v.length; j++) v[j] = Math.floor(Math.random() * 256); }
+      for (var i = 0; i < v.length; i++) id += abc[v[i] % 36];
+      id += Date.now().toString(36);
+    }
+    ult = +dado.ult || 0;
+    var contar = Date.now() - ult > 30 * 60 * 1000;
+    pedir("POST", "/rest/v1/rpc/fala_rapida_visita", { p_id: id, p_contar: contar }).then(function (r) {
+      if (contar) gravar(K_VIS, JSON.stringify({ id: id, ult: Date.now() }));
+      var box = document.getElementById("visitantes"), txt = document.getElementById("visitantes-txt");
+      if (!r || !box || !txt) return;
+      var n = function (x) { return Number(x || 0).toLocaleString("pt-BR"); };
+      txt.textContent = "Visitantes: " + n(r.visitantes) + " · Visitas: " + n(r.visitas);
+      box.hidden = false;
+    }, function () {});
+  }
+
   lerRetornoEmail();
+  window.addEventListener("load", function () { if (configurado()) contarVisita(); });
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciarTela); else iniciarTela();
   window.addEventListener("load", function () { if (logado()) rodar(false); });
   document.addEventListener("visibilitychange", function () { if (!document.hidden && logado()) rodar(false); });
@@ -965,7 +991,7 @@
 
 
 
-  <p class="autoria">Fala rápida · Sua voz a um toque<br>Criado por Ulysses Lima, portador de ELA, com auxílio de IA · 2026<br>Contato: <a href="https://www.instagram.com/ulysses_lima/" target="_blank" rel="noopener">Instagram @ulysses_lima</a></p>
+  <p class="autoria">Fala rápida · Sua voz a um toque<br>Criado por Ulysses Lima, portador de ELA, com auxílio de IA · 2026<br>Contato: <a href="https://www.instagram.com/ulysses_lima/" target="_blank" rel="noopener">Instagram @ulysses_lima</a><span id="visitantes" hidden><br><span id="visitantes-txt"></span></span></p>
 </main>
 
 <nav class="nav-toque" id="nav-toque" aria-label="Ir para">
