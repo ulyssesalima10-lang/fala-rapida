@@ -436,9 +436,10 @@
     .ia-extras > details { flex-basis: 130px; }
     .ia-extras summary { line-height: 1.2; padding: 8px 0; min-height: 0; font-size: .95rem; }
   }
-  .tutorial { margin: 14px 0 0; border: 2px solid var(--border); border-radius: 14px; background: var(--surface); }
-  .tutorial summary { cursor: pointer; padding: 14px 16px; font-size: 1.1rem; font-weight: 700; color: var(--accent); min-height: 50px; box-sizing: border-box; }
-  .tutorial video { display: block; width: 100%; max-width: 960px; margin: 0 auto 14px; border-radius: 10px; background: #000; aspect-ratio: 16 / 9; }
+  .tutorial { display: block; margin: 14px 0 0; padding: 14px 16px; min-height: 56px; box-sizing: border-box; text-align: center;
+    border: 2px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--accent);
+    font-size: 1.15rem; font-weight: 700; text-decoration: none; }
+  @media (hover: hover) { .tutorial:hover { border-color: var(--accent); } }
   .sinc { border-top: 2px solid var(--border); padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px; }
   .sinc h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
   .sinc p { margin: 0; }
@@ -994,12 +995,7 @@
 
 
 
-  <details class="tutorial" id="tutorial">
-    <summary>▶ Vídeo: como usar o Fala rápida, passo a passo</summary>
-    <video controls preload="none" playsinline src="https://ulyssesalima10-lang.github.io/fala-rapida/tutorial.mp4" aria-label="Vídeo tutorial do Fala rápida">
-      Este navegador não consegue mostrar o vídeo.
-    </video>
-  </details>
+  <a class="tutorial" id="tutorial" href="https://ulyssesalima10-lang.github.io/fala-rapida/video.html" target="_blank" rel="noopener">▶ Vídeo: como usar o Fala rápida, passo a passo</a>
   <p class="autoria">Fala rápida · Sua voz a um toque<br>Criado por Ulysses Lima, portador de ELA, com auxílio de IA · 2026<br>Contato: <a href="https://www.instagram.com/ulysses_lima/" target="_blank" rel="noopener">Instagram @ulysses_lima</a><span id="visitantes" hidden><br><span id="visitantes-txt"></span></span></p>
 </main>
 

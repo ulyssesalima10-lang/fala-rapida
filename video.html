@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fala rápida · Vídeo: como usar, passo a passo</title>
+<style>
+  :root { --bg: #0b0620; --surface: #1a1240; --border: #3c2f7a; --accent: #ffc21a; --fg: #ffffff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: radial-gradient(circle at 50% 0%, #2a1a66 0%, var(--bg) 60%); color: var(--fg); font-family: system-ui, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; min-height: 100vh; }
+  h1 { margin: 0; font-size: clamp(1.3rem, 3vw, 2rem); color: var(--accent); text-align: center; }
+  .moldura { position: relative; width: min(100%, calc((100vh - 170px) * 16 / 9)); max-width: 1280px; }
+  video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 14px; border: 3px solid var(--border); box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+  .tocar { position: absolute; inset: 0; margin: auto; width: 140px; height: 140px; border-radius: 50%; border: 0; cursor: pointer;
+           background: var(--accent); color: #1a1240; font-size: 64px; line-height: 140px; text-align: center; padding-left: 12px; box-shadow: 0 6px 30px rgba(0,0,0,.6); }
+  .tocar[hidden] { display: none; }
+  .botoes { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .botoes button, .botoes a { min-height: 56px; padding: 0 24px; font: inherit; font-size: 1.1rem; font-weight: 700; border-radius: 12px; cursor: pointer;
+    background: var(--surface); color: var(--fg); border: 2px solid var(--border); text-decoration: none; display: inline-flex; align-items: center; }
+  .botoes button:hover, .botoes a:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+  <h1>Fala rápida · Como usar, passo a passo</h1>
+  <div class="moldura">
+    <video id="video" controls playsinline preload="auto" src="tutorial.mp4" aria-label="Vídeo tutorial do Fala rápida">
+      Este navegador não consegue mostrar o vídeo.
+    </video>
+    <button class="tocar" id="tocar" type="button" aria-label="Assistir ao vídeo" hidden>▶</button>
+  </div>
+  <div class="botoes">
+    <button id="tela-cheia" type="button">Tela cheia</button>
+    <button id="fechar" type="button">Fechar e voltar ao Fala rápida</button>
+  </div>
+<script>
+  var v = document.getElementById("video"), tocar = document.getElementById("tocar");
+  // Tenta começar sozinho; se o navegador não deixar, mostra um botão grande de play.
+  var p = v.play();
+  if (p && p.catch) p.catch(function () { tocar.hidden = false; });
+  tocar.onclick = function () { tocar.hidden = true; v.play(); };
+  v.addEventListener("play", function () { tocar.hidden = true; });
+  document.getElementById("tela-cheia").onclick = function () {
+    if (v.requestFullscreen) v.requestFullscreen(); else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+  };
+  document.getElementById("fechar").onclick = function () {
+    v.pause(); window.close();
+    // Se a janela não puder ser fechada (aberta de outro jeito), volta para o programa.
+    setTimeout(function () { location.href = "./"; }, 300);
+  };
+</script>
+</body>
+</html>
