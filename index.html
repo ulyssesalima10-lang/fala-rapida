@@ -706,6 +706,7 @@
     el.sem.style.display = configurado() && !s ? "" : "none";
     el.com.style.display = configurado() && s ? "" : "none";
     el.nova.style.display = s && trocandoSenha ? "" : "none";
+    var en = document.getElementById("sinc-email-nova"); if (en && s) en.value = s.email || "";
     el.mostra.style.display = s ? "" : "none";
     el.mostra.textContent = s ? "Conta: " + (s.email || "conectada") : "";
     var t;
@@ -749,14 +750,23 @@
           return;
         }
         guardarSessao(r, d.email);
-        el.senha.value = ""; el.email.value = ""; el.senha.type = "password"; if (el.ver) el.ver.checked = false;
+        guardarNoNavegador(d.email, d.password);
+        el.senha.type = "password"; if (el.ver) el.ver.checked = false;
         if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
         comecarConta();
+        // Limpa os campos só depois: o navegador percebe o login pelo formulário que some com os dados preenchidos.
+        setTimeout(function () { if (logado()) { el.senha.value = ""; el.email.value = ""; } }, 3000);
       }, function (e) { ocupado = false; desenhar(erroLogin(e)); });
     }
-    el.entrar.addEventListener("click", function () { acessar(false); });
+    // Oferece guardar e-mail e senha no navegador, para ele preencher sozinho da próxima vez.
+    function guardarNoNavegador(email, senha) {
+      try {
+        if (window.PasswordCredential && navigator.credentials && navigator.credentials.store)
+          navigator.credentials.store(new PasswordCredential({ id: email, password: senha, name: email })).catch(function () {});
+      } catch (e) {}
+    }
+    el.sem.addEventListener("submit", function (ev) { ev.preventDefault(); acessar(false); });
     el.criar.addEventListener("click", function () { acessar(true); });
-    el.senha.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); acessar(false); } });
     if (el.ver) el.ver.addEventListener("change", function () { el.senha.type = el.ver.checked ? "text" : "password"; });
     el.esqueci.addEventListener("click", function () {
       var email = String(el.email.value || "").trim().toLowerCase();
@@ -767,12 +777,15 @@
         desenhar("Se este e-mail tem conta, chegou um e-mail com um link. Toque no link para criar uma senha nova.");
       }, function (e) { desenhar(erroLogin(e)); });
     });
-    el.salvar_senha.addEventListener("click", function () {
+    el.nova.addEventListener("submit", function (ev) {
+      ev.preventDefault();
       var nova = String(el.senha_nova.value || "");
       if (nova.length < 6) { desenhar("A senha precisa ter pelo menos 6 letras ou números."); el.senha_nova.focus(); return; }
       desenhar("Salvando…");
       token().then(function (s) { return pedir("PUT", "/auth/v1/user", { password: nova }, s.access_token); }).then(function () {
-        trocandoSenha = false; el.senha_nova.value = "";
+        var s = sessao(); if (s && s.email) guardarNoNavegador(s.email, nova);
+        trocandoSenha = false;
+        setTimeout(function () { el.senha_nova.value = ""; }, 3000);
         desenhar("Senha nova salva. Use esta senha nos outros aparelhos.");
         if (precisaComecar) { precisaComecar = false; setTimeout(comecarConta, 1500); }
         else setTimeout(function () { rodar(false); }, 1500);
@@ -923,20 +936,21 @@
       <h3>Sincronizar entre aparelhos</h3>
       <p class="sinc-codigo-mostra" id="sinc-mostra"></p>
       <p class="dica" id="sinc-estado" role="status" aria-live="polite"></p>
-      <div class="sinc-form" id="sinc-sem">
-        <input type="email" id="sinc-email" placeholder="Seu e-mail" autocomplete="username" autocapitalize="off" spellcheck="false" inputmode="email" aria-label="E-mail">
-        <input type="password" id="sinc-senha" placeholder="Senha (pelo menos 6 letras ou números)" autocomplete="current-password" aria-label="Senha">
+      <form class="sinc-form" id="sinc-sem" action="#" method="post" autocomplete="on">
+        <input type="email" id="sinc-email" name="email" placeholder="Seu e-mail" autocomplete="username email" autocapitalize="off" spellcheck="false" inputmode="email" aria-label="E-mail">
+        <input type="password" id="sinc-senha" name="password" placeholder="Senha (pelo menos 6 letras ou números)" autocomplete="current-password" aria-label="Senha">
         <label class="sinc-ver"><input type="checkbox" id="sinc-ver"> Mostrar a senha</label>
         <div class="linha">
-          <button class="menor" id="sinc-entrar" type="button">Entrar</button>
+          <button class="menor" id="sinc-entrar" type="submit">Entrar</button>
           <button class="menor" id="sinc-criar" type="button">Criar conta</button>
           <button class="menor" id="sinc-esqueci" type="button">Esqueci a senha</button>
         </div>
-      </div>
-      <div class="sinc-form" id="sinc-nova">
-        <input type="password" id="sinc-senha-nova" placeholder="Senha nova (pelo menos 6 letras ou números)" autocomplete="new-password" aria-label="Senha nova">
-        <div class="linha"><button class="menor" id="sinc-salvar-senha" type="button">Salvar senha nova</button></div>
-      </div>
+      </form>
+      <form class="sinc-form" id="sinc-nova" action="#" method="post" autocomplete="on">
+        <input type="email" id="sinc-email-nova" name="email" autocomplete="username email" hidden aria-hidden="true" tabindex="-1">
+        <input type="password" id="sinc-senha-nova" name="new-password" placeholder="Senha nova (pelo menos 6 letras ou números)" autocomplete="new-password" aria-label="Senha nova">
+        <div class="linha"><button class="menor" id="sinc-salvar-senha" type="submit">Salvar senha nova</button></div>
+      </form>
       <div class="linha" id="sinc-com">
         <button class="menor" id="sinc-agora" type="button">Sincronizar agora</button>
         <button class="menor" id="sinc-sair" type="button">Sair da conta neste aparelho</button>
