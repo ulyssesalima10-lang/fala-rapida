@@ -439,77 +439,118 @@
   .sinc { border-top: 2px solid var(--border); padding-top: 10px; margin-top: 4px; display: flex; flex-direction: column; gap: 8px; }
   .sinc h3 { margin: 0; font-size: 1.05rem; color: var(--accent); }
   .sinc p { margin: 0; }
-  .sinc .sinc-codigo-mostra { font-size: 1.4rem; font-weight: 800; letter-spacing: .08em; }
-  #sinc-codigo { text-transform: uppercase; }
+  .sinc .sinc-codigo-mostra { font-size: 1.1rem; font-weight: 800; word-break: break-all; }
+  .sinc .sinc-form { display: flex; flex-direction: column; gap: 8px; }
+  .sinc .sinc-form input[type=email], .sinc .sinc-form input[type=password] {
+    width: 100%; box-sizing: border-box; min-height: 50px; padding: 0 12px; font: inherit; font-size: 1.05rem; color: var(--fg);
+    background: var(--surface); border: 2px solid var(--border); border-radius: 10px;
+  }
+  .sinc .sinc-ver { display: flex; align-items: center; gap: 8px; font-size: 1rem; cursor: pointer; }
+  .sinc .sinc-ver input { width: 24px; height: 24px; }
 </style>
 <script>
-/* ===== Sincronização entre aparelhos (Supabase) =====
-   Frases, contatos e Minhas respostas ficam no navegador, como sempre. Com um código de sincronização,
+/* ===== Sincronização entre aparelhos (Supabase, com e-mail e senha) =====
+   Frases, contatos e Minhas respostas ficam no navegador, como sempre. Depois de entrar com e-mail e senha,
    este módulo também guarda uma cópia no banco de dados e traz o que outro aparelho mudou.
-   Sem internet ou sem código, o app funciona como antes. */
+   Sem internet ou sem entrar, o app funciona como antes. */
 (function () {
   var SUPABASE_URL = "https://vdyzhhsubwrjismtgokb.supabase.co";
   var SUPABASE_CHAVE = "sb_publishable_ZMFzQNzYIa7B0a0CM_9_OQ_9SuSlhs_";  // chave publicável: feita para ficar no app
   var SINC = ["fala-rapida-v2", "fala-rapida-respostas-proprias", "fala-rapida-familia"];
   var PROPRIAS = "fala-rapida-respostas-proprias";
-  var K_COD = "fala-rapida-sync-codigo", K_META = "fala-rapida-sync-meta";
+  var K_SESSAO = "fala-rapida-sync-sessao", K_META = "fala-rapida-sync-meta";
   var ls;
   try { ls = window.localStorage; } catch (e) { return; }
   if (!ls || !window.fetch) return;
+  var BASE = SUPABASE_URL.replace(/\/+$/, "");
   var proto = Storage.prototype, setOrig = proto.setItem, getOrig = proto.getItem, aplicando = false;
 
   function ler(k) { try { return getOrig.call(ls, k); } catch (e) { return null; } }
   function gravar(k, v) { aplicando = true; try { setOrig.call(ls, k, v); } catch (e) {} aplicando = false; }
+  function apagar(k) { try { ls.removeItem(k); } catch (e) {} }
+  function json(s) { try { return JSON.parse(s); } catch (e) { return null; } }
   function meta() {
-    var m; try { m = JSON.parse(ler(K_META) || "{}") || {}; } catch (e) { m = {}; }
+    var m = json(ler(K_META) || "{}") || {};
     m.mudou = m.mudou || {}; m.base = m.base || {}; m.pendente = m.pendente || {};
     return m;
   }
   function salvarMeta(m) { gravar(K_META, JSON.stringify(m)); }
   function configurado() { return !!(SUPABASE_URL && SUPABASE_CHAVE); }
-  function codigo() { return ler(K_COD) || ""; }
-  function normCod(c) { return String(c || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
-  function mostraCod(c) { c = normCod(c); return c.replace(/(.{4})(?=.)/g, "$1-"); }
+  apagar("fala-rapida-sync-codigo");  // sobra da versão com código, que não é mais usada
+
+  // ---- Sessão (login) ----
+  function sessao() { var s = json(ler(K_SESSAO)); return s && s.refresh_token && s.id ? s : null; }
+  function logado() { return !!sessao(); }
+  function guardarSessao(r, emailAntes) {
+    var u = r.user || {};
+    var s = {
+      access_token: r.access_token, refresh_token: r.refresh_token,
+      expira: Date.now() + (+r.expires_in || 3600) * 1000,
+      id: u.id || (sessao() || {}).id, email: u.email || emailAntes || (sessao() || {}).email || ""
+    };
+    gravar(K_SESSAO, JSON.stringify(s));
+    return s;
+  }
+  function sair() { apagar(K_SESSAO); apagar(K_META); }
+
+  function pedir(metodo, caminho, corpo, token, extra) {
+    var hd = { "apikey": SUPABASE_CHAVE, "Content-Type": "application/json" };
+    if (token) hd.Authorization = "Bearer " + token;
+    if (extra) for (var k in extra) hd[k] = extra[k];
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = setTimeout(function () { if (ctl) ctl.abort(); }, 15000);
+    return fetch(BASE + caminho, {
+      method: metodo, headers: hd, body: corpo ? JSON.stringify(corpo) : undefined,
+      signal: ctl ? ctl.signal : undefined, cache: "no-store"
+    }).then(function (r) {
+      clearTimeout(t);
+      return r.text().then(function (x) {
+        var d = x ? json(x) : null;
+        if (!r.ok) { var e = new Error("HTTP " + r.status + " " + x); e.status = r.status; e.dados = d || {}; throw e; }
+        return d;
+      });
+    }, function (e) { clearTimeout(t); e.rede = true; throw e; });
+  }
+
+  var renovando = null;
+  function renovar() {
+    var s = sessao();
+    if (!s) return Promise.reject(new Error("sem-login"));
+    if (renovando) return renovando;
+    renovando = pedir("POST", "/auth/v1/token?grant_type=refresh_token", { refresh_token: s.refresh_token }).then(function (r) {
+      renovando = null; return guardarSessao(r, s.email);
+    }, function (e) {
+      renovando = null;
+      if (!e.rede && (e.status === 400 || e.status === 401 || e.status === 403)) { sair(); var x = new Error("login-expirou"); throw x; }
+      throw e;
+    });
+    return renovando;
+  }
+  function token() {
+    var s = sessao();
+    if (!s) return Promise.reject(new Error("sem-login"));
+    if (s.access_token && s.expira - Date.now() > 60000) return Promise.resolve(s);
+    return renovar();
+  }
+  function api(metodo, caminho, corpo, extra) {
+    return token().then(function (s) {
+      return pedir(metodo, "/rest/v1/" + caminho, corpo, s.access_token, extra).catch(function (e) {
+        if (e.status !== 401) throw e;
+        return renovar().then(function (s2) { return pedir(metodo, "/rest/v1/" + caminho, corpo, s2.access_token, extra); });
+      });
+    });
+  }
 
   // Toda gravação do app numa chave sincronizada fica marcada para enviar.
   proto.setItem = function (k, v) {
     var vigia = this === ls && !aplicando && SINC.indexOf(k) >= 0;
     var antes = vigia ? ler(k) : null;
     var r = setOrig.apply(this, arguments);
-    if (vigia && antes !== String(v) && codigo()) {
+    if (vigia && antes !== String(v) && logado()) {
       var m = meta(); m.mudou[k] = Date.now(); m.pendente[k] = true; salvarMeta(m); agendarEnvio();
     }
     return r;
   };
-
-  var contaCache = null;
-  function conta() {
-    var c = normCod(codigo());
-    if (!c) return Promise.reject(new Error("sem-codigo"));
-    if (!(window.crypto && crypto.subtle && window.TextEncoder)) return Promise.reject(new Error("sem-cripto"));
-    if (contaCache && contaCache.c === c) return contaCache.p;
-    var p = crypto.subtle.digest("SHA-256", new TextEncoder().encode("fala-rapida:" + c)).then(function (b) {
-      return Array.prototype.map.call(new Uint8Array(b), function (x) { return ("0" + x.toString(16)).slice(-2); }).join("");
-    });
-    contaCache = { c: c, p: p };
-    return p;
-  }
-  function api(metodo, caminho, corpo, extra) {
-    return conta().then(function (h) {
-      var hd = { "apikey": SUPABASE_CHAVE, "Authorization": "Bearer " + SUPABASE_CHAVE, "x-conta": h, "Content-Type": "application/json" };
-      if (extra) for (var k in extra) hd[k] = extra[k];
-      var ctl = window.AbortController ? new AbortController() : null;
-      var t = setTimeout(function () { if (ctl) ctl.abort(); }, 12000);
-      return fetch(SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1/" + caminho, {
-        method: metodo, headers: hd, body: corpo ? JSON.stringify(corpo) : undefined,
-        signal: ctl ? ctl.signal : undefined, cache: "no-store"
-      }).then(function (r) {
-        clearTimeout(t);
-        if (!r.ok) return r.text().then(function (x) { throw new Error("HTTP " + r.status + " " + x); });
-        return r.status === 204 || r.status === 201 ? null : r.json();
-      }, function (e) { clearTimeout(t); throw e; });
-    });
-  }
 
   // Minhas respostas de dois aparelhos: junta as duas listas sem repetir.
   function semAcento(s) { s = String(s || "").toLowerCase().trim(); return s.normalize ? s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") : s; }
@@ -525,7 +566,6 @@
     });
     return { versao: 1, itens: lista };
   }
-  function json(s) { try { return JSON.parse(s); } catch (e) { return null; } }
 
   // Pode trocar os dados e recarregar sem atrapalhar? Só com a caixa vazia, sem escuta e fora da edição.
   function textoVazio() { var tx = document.getElementById("texto"); return !(tx && tx.value.trim()); }
@@ -540,10 +580,11 @@
 
   var rodando = null, esperando = false;
   function sincronizar(podeAplicar) {
-    if (!configurado() || !codigo()) return Promise.resolve({ nada: true });
+    if (!configurado() || !logado()) return Promise.resolve({ nada: true });
     if (rodando) return rodando.then(function () { return sincronizar(podeAplicar); });
-    rodando = conta().then(function (h) {
-      return api("GET", "fala_rapida?select=chave,dados,atualizado&conta=eq." + h).then(function (linhas) {
+    rodando = token().then(function (s) {
+      var dono = s.id;
+      return api("GET", "fala_rapida?select=chave,dados,atualizado&conta=eq." + encodeURIComponent(dono)).then(function (linhas) {
         var m = meta(), remoto = {}, mudouLocal = false, enviar = [], agora = Date.now();
         esperando = false;
         (linhas || []).forEach(function (l) { remoto[l.chave] = l; });
@@ -571,7 +612,7 @@
         var linhasEnvio = [];
         enviar.forEach(function (e) {
           var d = json(e[1]);
-          if (d) linhasEnvio.push({ conta: h, chave: e[0], dados: d, atualizado: agora });
+          if (d) linhasEnvio.push({ conta: dono, chave: e[0], dados: d, atualizado: agora });
           else delete m.pendente[e[0]];
         });
         if (!linhasEnvio.length) { salvarMeta(m); return { mudouLocal: mudouLocal }; }
@@ -582,7 +623,7 @@
               m2.base[l.chave] = agora;
               if ((+m2.mudou[l.chave] || 0) <= agora) delete m2.pendente[l.chave];
             });
-            m2.ultima = agora; salvarMeta(m2);
+            salvarMeta(m2);
             return { mudouLocal: mudouLocal, enviou: linhasEnvio.length };
           });
       }).then(function (res) { var m3 = meta(); m3.ultima = Date.now(); salvarMeta(m3); return res; });
@@ -599,7 +640,7 @@
   }
   // Roda uma sincronização; se chegaram dados de outro aparelho, recarrega para mostrá-los.
   function rodar(manual) {
-    if (!configurado() || !codigo()) { desenhar(); return Promise.resolve(); }
+    if (!configurado() || !logado() || (trocandoSenha && !manual)) { desenhar(); return Promise.resolve(); }
     // Pedido pelo botão: só não troca os dados se houver texto na caixa, para não perder o que foi escrito.
     var pode = manual ? textoVazio() : seguro();
     if (manual) desenhar("Sincronizando…");
@@ -608,70 +649,152 @@
       desenhar(esperando ? (manual ? "Há novidades de outro aparelho. Apague a caixa de texto e toque em Sincronizar agora." : "Há novidades de outro aparelho. Elas entram quando a caixa de texto estiver vazia.") : null);
     }, function (e) {
       var msg = String(e && e.message || e);
-      if (/sem-cripto/.test(msg)) desenhar("Este navegador não permite a sincronização.");
-      else if (/HTTP 40[13]/.test(msg)) desenhar("O banco de dados recusou o acesso. Confira a configuração.");
+      if (/login-expirou/.test(msg)) desenhar("Sua entrada neste aparelho expirou. Entre de novo com e-mail e senha.");
+      else if (e && (e.status === 401 || e.status === 403)) desenhar("O banco de dados recusou o acesso. Saia e entre de novo.");
       else desenhar("Sem conexão com o banco de dados agora. O que mudou fica guardado e vai depois.");
     });
   }
 
-  function gerarCodigo() {
-    var abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", v = new Uint8Array(12), s = "";
-    crypto.getRandomValues(v);
-    for (var i = 0; i < v.length; i++) s += abc[v[i] % 32];
-    return s;
+  // Depois de entrar: as frases e contatos da conta valem; se a conta ainda está vazia, vão os deste aparelho.
+  // Minhas respostas deste aparelho sempre se juntam às da conta.
+  function comecarConta() {
+    var m = { mudou: {}, base: {}, pendente: {} };
+    if (ler(PROPRIAS)) { m.mudou[PROPRIAS] = 1; m.pendente[PROPRIAS] = true; }
+    salvarMeta(m);
+    return rodar(true);
+  }
+
+  function erroLogin(e) {
+    var d = (e && e.dados) || {}, cod = String(d.error_code || d.code || d.error || ""), txt = String(d.msg || d.message || d.error_description || "");
+    if (e && e.rede) return "Sem internet agora. Tente de novo quando a conexão voltar.";
+    if (/sem-login|login-expirou/.test(String(e && e.message))) return "A entrada expirou. Entre de novo com e-mail e senha (ou peça outro e-mail em Esqueci a senha).";
+    if (/invalid_credentials|invalid_grant/.test(cod) || /invalid login/i.test(txt)) return "E-mail ou senha não conferem. Confira e tente de novo.";
+    if (/user_already_exists|email_exists/.test(cod) || /already registered/i.test(txt)) return "Este e-mail já tem conta. Use o botão Entrar.";
+    if (/weak_password/.test(cod) || /password should be/i.test(txt)) return "A senha precisa ter pelo menos 6 letras ou números.";
+    if (/email_not_confirmed/.test(cod) || /not confirmed/i.test(txt)) return "Falta confirmar o e-mail. Abra o e-mail que o Fala rápida mandou e toque no link.";
+    if (/email_address_invalid|validation_failed/.test(cod) || /invalid format|is invalid/i.test(txt)) return "Este e-mail não parece certo. Confira.";
+    if (/over_.*rate_limit/.test(cod) || e.status === 429) return "Muitas tentativas seguidas. Espere alguns minutos e tente de novo.";
+    return "Não deu certo agora (" + (cod || ("erro " + (e && e.status))) + "). Tente de novo.";
+  }
+
+  // Volta do e-mail de "esqueci a senha": o link traz uma entrada temporária no endereço.
+  var trocandoSenha = false, precisaComecar = false;
+  function lerRetornoEmail() {
+    var h = location.hash || "";
+    if (!/access_token=/.test(h)) return;
+    var q = {};
+    h.replace(/^#/, "").split("&").forEach(function (p) { var i = p.indexOf("="); if (i > 0) q[decodeURIComponent(p.slice(0, i))] = decodeURIComponent(p.slice(i + 1).replace(/\+/g, " ")); });
+    try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    if (!q.access_token || !q.refresh_token) return;
+    var jaTinha = logado(), info = {};
+    try {
+      var b = q.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b.length % 4) b += "=";
+      info = JSON.parse(decodeURIComponent(escape(atob(b)))) || {};
+    } catch (e) { info = {}; }
+    if (!info.sub) return;
+    guardarSessao({ access_token: q.access_token, refresh_token: q.refresh_token, expires_in: q.expires_in, user: { id: info.sub, email: info.email } });
+    // Trocando a senha, os dados só vêm depois de salvar a senha nova (a página não pode recarregar antes).
+    if (q.type === "recovery") { trocandoSenha = true; precisaComecar = !jaTinha; }
+    else if (!jaTinha) { if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", comecarConta); else comecarConta(); }
   }
 
   var el = {};
   function desenhar(aviso) {
     if (!el.estado) return;
-    var c = codigo(), m = meta();
-    el.sem.style.display = configurado() && !c ? "" : "none";
-    el.com.style.display = configurado() && c ? "" : "none";
-    el.mostra.style.display = c ? "" : "none";
-    el.mostra.textContent = c ? "Código: " + mostraCod(c) : "";
+    var s = sessao(), m = meta();
+    el.sem.style.display = configurado() && !s ? "" : "none";
+    el.com.style.display = configurado() && s ? "" : "none";
+    el.nova.style.display = s && trocandoSenha ? "" : "none";
+    el.mostra.style.display = s ? "" : "none";
+    el.mostra.textContent = s ? "Conta: " + (s.email || "conectada") : "";
     var t;
     if (!configurado()) t = "A sincronização ainda não foi ligada a um banco de dados.";
-    else if (!c) t = "Para usar as mesmas frases, contatos e respostas em todos os aparelhos: crie um código aqui e digite esse mesmo código nos outros aparelhos.";
     else if (aviso) t = aviso;
+    else if (!s) t = "Para usar as mesmas frases, contatos e respostas em todos os aparelhos: entre com seu e-mail e senha. Na primeira vez, toque em Criar conta.";
+    else if (trocandoSenha) t = "Digite a senha nova e toque em Salvar senha nova.";
     else if (Object.keys(m.pendente).length) t = "Há mudanças esperando para enviar.";
     else if (m.ultima) t = "Sincronizado. Última vez: " + new Date(m.ultima).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) + ".";
     else t = "Conectado.";
     el.estado.textContent = t;
   }
 
+  function abrirEditor() {
+    var ed = document.getElementById("editor"), bt = document.getElementById("alternar-edicao");
+    if (ed && ed.hidden && bt) bt.click();
+    var box = document.getElementById("sinc"); if (box && box.scrollIntoView) box.scrollIntoView({ block: "center" });
+  }
+
   function iniciarTela() {
-    ["estado", "sem", "com", "mostra", "codigo", "criar", "conectar", "agora", "sair"].forEach(function (n) { el[n] = document.getElementById("sinc-" + n); });
+    ["estado", "sem", "com", "nova", "mostra", "email", "senha", "ver", "entrar", "criar", "esqueci",
+     "agora", "sair", "senha-nova", "salvar-senha"].forEach(function (n) { el[n.replace("-", "_")] = document.getElementById("sinc-" + n); });
+    el.nova = document.getElementById("sinc-nova");
     if (!el.estado) return;
-    el.criar.addEventListener("click", function () {
-      if (!(window.crypto && crypto.getRandomValues)) { desenhar("Este navegador não permite a sincronização."); return; }
-      var c = gerarCodigo(), m = { mudou: {}, base: {}, pendente: {} }, agora = Date.now();
-      SINC.forEach(function (k) { if (ler(k)) { m.mudou[k] = agora; m.pendente[k] = true; } });
-      gravar(K_COD, c); salvarMeta(m); contaCache = null;
-      rodar(true).then(function () { desenhar("Seu código é " + mostraCod(c) + ". Anote. Digite este código nos outros aparelhos em Conectar."); });
+    var ocupado = false;
+    function dados() {
+      var email = String(el.email.value || "").trim().toLowerCase(), senha = String(el.senha.value || "");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { desenhar("Digite seu e-mail."); el.email.focus(); return null; }
+      if (senha.length < 6) { desenhar("A senha precisa ter pelo menos 6 letras ou números."); el.senha.focus(); return null; }
+      return { email: email, password: senha };
+    }
+    function acessar(criar) {
+      if (ocupado) return;
+      var d = dados(); if (!d) return;
+      ocupado = true; desenhar(criar ? "Criando a conta…" : "Entrando…");
+      var p = criar ? pedir("POST", "/auth/v1/signup", d) : pedir("POST", "/auth/v1/token?grant_type=password", d);
+      p.then(function (r) {
+        ocupado = false;
+        if (!r || !r.access_token) {
+          desenhar(criar ? "Conta criada. Abra o e-mail que o Fala rápida mandou, toque no link e depois toque em Entrar aqui." : "Não deu certo agora. Tente de novo.");
+          return;
+        }
+        guardarSessao(r, d.email);
+        el.senha.value = ""; el.email.value = ""; el.senha.type = "password"; if (el.ver) el.ver.checked = false;
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        comecarConta();
+      }, function (e) { ocupado = false; desenhar(erroLogin(e)); });
+    }
+    el.entrar.addEventListener("click", function () { acessar(false); });
+    el.criar.addEventListener("click", function () { acessar(true); });
+    el.senha.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); acessar(false); } });
+    if (el.ver) el.ver.addEventListener("change", function () { el.senha.type = el.ver.checked ? "text" : "password"; });
+    el.esqueci.addEventListener("click", function () {
+      var email = String(el.email.value || "").trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { desenhar("Digite seu e-mail no campo de e-mail e toque de novo em Esqueci a senha."); el.email.focus(); return; }
+      var volta = /^https?:$/.test(location.protocol) ? "?redirect_to=" + encodeURIComponent(location.origin + location.pathname) : "";
+      desenhar("Enviando…");
+      pedir("POST", "/auth/v1/recover" + volta, { email: email }).then(function () {
+        desenhar("Se este e-mail tem conta, chegou um e-mail com um link. Toque no link para criar uma senha nova.");
+      }, function (e) { desenhar(erroLogin(e)); });
     });
-    el.conectar.addEventListener("click", function () {
-      var c = normCod(el.codigo.value);
-      if (c.length !== 12) { desenhar("O código tem 12 letras e números, como ABCD-EFGH-JKLM."); el.codigo.focus(); return; }
-      var m = { mudou: {}, base: {}, pendente: {} };
-      if (ler(PROPRIAS)) { m.mudou[PROPRIAS] = 1; m.pendente[PROPRIAS] = true; } // junta as respostas deste aparelho às do código
-      gravar(K_COD, c); salvarMeta(m); contaCache = null; el.codigo.value = "";
-      el.codigo.blur();
-      rodar(true);
+    el.salvar_senha.addEventListener("click", function () {
+      var nova = String(el.senha_nova.value || "");
+      if (nova.length < 6) { desenhar("A senha precisa ter pelo menos 6 letras ou números."); el.senha_nova.focus(); return; }
+      desenhar("Salvando…");
+      token().then(function (s) { return pedir("PUT", "/auth/v1/user", { password: nova }, s.access_token); }).then(function () {
+        trocandoSenha = false; el.senha_nova.value = "";
+        desenhar("Senha nova salva. Use esta senha nos outros aparelhos.");
+        if (precisaComecar) { precisaComecar = false; setTimeout(comecarConta, 1500); }
+        else setTimeout(function () { rodar(false); }, 1500);
+      }, function (e) { desenhar(erroLogin(e)); });
     });
     el.agora.addEventListener("click", function () { rodar(true); });
     el.sair.addEventListener("click", function () {
-      try { ls.removeItem(K_COD); ls.removeItem(K_META); } catch (e) {}
-      contaCache = null;
-      desenhar("Este aparelho foi desconectado. As frases e respostas continuam aqui.");
+      var s = sessao();
+      if (s && s.access_token) pedir("POST", "/auth/v1/logout?scope=local", null, s.access_token).catch(function () {});
+      sair(); trocandoSenha = false;
+      desenhar("Você saiu da conta neste aparelho. As frases e respostas continuam aqui.");
     });
     desenhar();
+    if (trocandoSenha) abrirEditor();
   }
 
+  lerRetornoEmail();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", iniciarTela); else iniciarTela();
-  window.addEventListener("load", function () { if (codigo()) rodar(false); });
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && codigo()) rodar(false); });
-  window.addEventListener("online", function () { if (codigo()) rodar(false); });
-  setInterval(function () { if (!document.hidden && codigo()) rodar(false); }, 90000);
+  window.addEventListener("load", function () { if (logado()) rodar(false); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && logado()) rodar(false); });
+  window.addEventListener("online", function () { if (logado()) rodar(false); });
+  setInterval(function () { if (!document.hidden && logado()) rodar(false); }, 90000);
 })();
 </script>
 </head>
@@ -800,14 +923,23 @@
       <h3>Sincronizar entre aparelhos</h3>
       <p class="sinc-codigo-mostra" id="sinc-mostra"></p>
       <p class="dica" id="sinc-estado" role="status" aria-live="polite"></p>
-      <div class="linha" id="sinc-sem">
-        <button class="menor" id="sinc-criar" type="button">Criar código novo</button>
-        <input type="text" id="sinc-codigo" placeholder="Código de outro aparelho (ex.: ABCD-EFGH-JKLM)" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Código de sincronização">
-        <button class="menor" id="sinc-conectar" type="button">Conectar</button>
+      <div class="sinc-form" id="sinc-sem">
+        <input type="email" id="sinc-email" placeholder="Seu e-mail" autocomplete="username" autocapitalize="off" spellcheck="false" inputmode="email" aria-label="E-mail">
+        <input type="password" id="sinc-senha" placeholder="Senha (pelo menos 6 letras ou números)" autocomplete="current-password" aria-label="Senha">
+        <label class="sinc-ver"><input type="checkbox" id="sinc-ver"> Mostrar a senha</label>
+        <div class="linha">
+          <button class="menor" id="sinc-entrar" type="button">Entrar</button>
+          <button class="menor" id="sinc-criar" type="button">Criar conta</button>
+          <button class="menor" id="sinc-esqueci" type="button">Esqueci a senha</button>
+        </div>
+      </div>
+      <div class="sinc-form" id="sinc-nova">
+        <input type="password" id="sinc-senha-nova" placeholder="Senha nova (pelo menos 6 letras ou números)" autocomplete="new-password" aria-label="Senha nova">
+        <div class="linha"><button class="menor" id="sinc-salvar-senha" type="button">Salvar senha nova</button></div>
       </div>
       <div class="linha" id="sinc-com">
         <button class="menor" id="sinc-agora" type="button">Sincronizar agora</button>
-        <button class="menor" id="sinc-sair" type="button">Desconectar este aparelho</button>
+        <button class="menor" id="sinc-sair" type="button">Sair da conta neste aparelho</button>
       </div>
     </div>
   </section>
