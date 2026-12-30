@@ -1656,8 +1656,9 @@
     try { c.stop(); } catch (e) {}
   }
   function gravacaoFirme(t, voz) {
-    var quem = voz && /daniel/i.test(voz.name) ? "daniel" : voz && /maria/i.test(voz.name) ? "maria" : "";
-    return quem && AudioCtx ? quem + (/^s/i.test(t) ? "-sim" : "-nao") : "";
+    var homem = !voz || /daniel|ant[oô]nio|f[aá]bio|j[uú]lio|humberto|nicolau|val[eé]rio|donato|felipe|\bmale\b|masculin/i.test(voz.name);
+    var quem = homem ? "daniel" : "maria"; // vale para qualquer voz, também a do Google
+    return AudioCtx ? quem + (/^s/i.test(t) ? "-sim" : "-nao") : "";
   }
   // WAV simples de 16 bits: abre na hora, sem esperar o navegador.
   function abrirFirme(chave) {
@@ -1665,7 +1666,7 @@
     var b = atob(FIRMES[chave]), n = (b.length - 44) >> 1, som = audioCtx.createBuffer(1, n, 16000), d = som.getChannelData(0);
     for (var i = 0; i < n; i++) {
       var x = b.charCodeAt(44 + 2 * i) | (b.charCodeAt(45 + 2 * i) << 8);
-      d[i] = (x > 32767 ? x - 65536 : x) / 32768;
+      d[i] = 0.98 * Math.tanh(2 * (x > 32767 ? x - 65536 : x) / 32768) / Math.tanh(2); // reforço extra, sem estourar
     }
     return (firmesProntos[chave] = som);
   }
